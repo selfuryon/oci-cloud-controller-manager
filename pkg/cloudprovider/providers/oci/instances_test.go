@@ -1608,7 +1608,7 @@ func TestExtractNodeAddresses(t *testing.T) {
 
 	for _, tt := range testCases {
 		t.Run(tt.name, func(t *testing.T) {
-			result, err := cp.extractNodeAddresses(context.Background(), tt.in)
+			result, err := cp.NodeAddressesByProviderID(context.Background(), tt.in)
 			if err != nil && err.Error() != tt.err.Error() {
 				t.Errorf("extractNodeAddresses(context, %+v) got error %v, expected %v", tt.in, err, tt.err)
 			}
@@ -2258,5 +2258,32 @@ func TestGetNodeIpFamilySkipsNodesWithoutOCIProviderID(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, []string{IPv4}) {
 		t.Errorf("getNodeIpFamily() => %v, want %v", got, []string{IPv4})
+	}
+}
+
+// A node being initialized has neither a provider ID nor the compartment annotation yet;
+// NodeAddresses must still find its instance and read its IP families from the node itself.
+func TestNodeAddressesOfNodeBeingInitialized(t *testing.T) {
+	cp := &CloudProvider{
+		client: MockOCIClient{},
+		config: &providercfg.Config{CompartmentID: "testCompartment"},
+		NodeLister: &mockNodeLister{nodes: []*v1.Node{
+			{ObjectMeta: metav1.ObjectMeta{Name: "uninitialized"}},
+			{ObjectMeta: metav1.ObjectMeta{
+				Name:   "ipv6-instance",
+				Labels: map[string]string{IPv6NodeIPFamilyLabel: "true"},
+			}},
+		}},
+		instanceCache: &mockInstanceCache{},
+		logger:        zap.S(),
+	}
+
+	got, err := cp.NodeAddresses(context.Background(), "ipv6-instance")
+	if err != nil {
+		t.Fatalf("NodeAddresses() got error %v, expected none", err)
+	}
+	want := []v1.NodeAddress{{Type: v1.NodeExternalIP, Address: "2001:db8:85a3::8a2e:370:7334"}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("NodeAddresses() => %+v, want %+v", got, want)
 	}
 }
