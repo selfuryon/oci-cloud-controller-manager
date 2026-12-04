@@ -61,7 +61,9 @@ func (cp *CloudProvider) getCompartmentIDByInstanceID(instanceID string) (string
 	for _, node := range nodeList {
 		providerID, err := MapProviderIDToResourceID(node.Spec.ProviderID)
 		if err != nil {
-			return "", errors.New("Failed to map providerID to instanceID")
+			// A node without an OCI provider ID (not initialized yet, or owned by another
+			// provider) cannot be the instance we look for; skip it instead of failing the lookup.
+			continue
 		}
 		if providerID == instanceID {
 			if compartmentID, ok := node.Annotations[CompartmentIDAnnotation]; ok {
@@ -218,7 +220,8 @@ func (cp *CloudProvider) getNodeIpFamily(instanceId string) ([]string, error) {
 	for _, node := range nodeList {
 		providerID, err := MapProviderIDToResourceID(node.Spec.ProviderID)
 		if err != nil {
-			return nodeIpFamily, errors.New("Failed to map providerID to instanceID")
+			// See getCompartmentIDByInstanceID: such a node is not the one we look for.
+			continue
 		}
 		if providerID == instanceId {
 			if _, ok := node.Labels[IPv4NodeIPFamilyLabel]; ok {

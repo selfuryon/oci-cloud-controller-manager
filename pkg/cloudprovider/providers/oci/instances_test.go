@@ -2201,3 +2201,62 @@ func TestCheckOpenShiftISCSIBootVolumeTagByVnic(t *testing.T) {
 		})
 	}
 }
+
+// nodesWithoutOCIProviderID lists, ahead of an initialized OCI node, a node that has no provider
+// ID yet and one owned by another provider, as a node lister may return them in any order.
+func nodesWithoutOCIProviderID() []*v1.Node {
+	return []*v1.Node{
+		{ObjectMeta: metav1.ObjectMeta{Name: "uninitialized"}},
+		{ObjectMeta: metav1.ObjectMeta{Name: "kwok"}, Spec: v1.NodeSpec{ProviderID: "kwok://kwok"}},
+		{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:        "oci",
+				Labels:      map[string]string{IPv4NodeIPFamilyLabel: "true"},
+				Annotations: map[string]string{CompartmentIDAnnotation: "compartment-oci"},
+			},
+			Spec: v1.NodeSpec{ProviderID: "oci://ocid1.instance-oci"},
+		},
+	}
+}
+
+// Nodes without an OCI provider ID must not fail the lookup of another node (#556).
+func TestGetCompartmentIDByInstanceIDSkipsNodesWithoutOCIProviderID(t *testing.T) {
+	cp := &CloudProvider{
+		client:        MockOCIClient{},
+		config:        &providercfg.Config{CompartmentID: "testCompartment"},
+		NodeLister:    &mockNodeLister{nodes: nodesWithoutOCIProviderID()},
+		instanceCache: &mockInstanceCache{},
+	}
+
+	got, err := cp.getCompartmentIDByInstanceID("ocid1.instance-oci")
+	if err != nil {
+		t.Fatalf("getCompartmentIDByInstanceID() got error %v, expected none", err)
+	}
+	if got != "compartment-oci" {
+		t.Errorf("getCompartmentIDByInstanceID() => %q, want %q", got, "compartment-oci")
+	}
+
+	_, err = cp.getCompartmentIDByInstanceID("ocid1.instance-missing")
+	if err == nil || err.Error() != "compartmentID annotation missing in the node. Would retry" {
+		t.Errorf("getCompartmentIDByInstanceID() for an unknown instance got error %v, expected the missing annotation one", err)
+	}
+}
+
+// Nodes without an OCI provider ID must not fail the lookup of another node (#556).
+func TestGetNodeIpFamilySkipsNodesWithoutOCIProviderID(t *testing.T) {
+	cp := &CloudProvider{
+		NodeLister:    &mockNodeLister{nodes: nodesWithoutOCIProviderID()},
+		client:        MockOCIClient{},
+		config:        &providercfg.Config{CompartmentID: "testCompartment"},
+		logger:        zap.S(),
+		instanceCache: &mockInstanceCache{},
+	}
+
+	got, err := cp.getNodeIpFamily("ocid1.instance-oci")
+	if err != nil {
+		t.Fatalf("getNodeIpFamily() got error %v, expected none", err)
+	}
+	if !reflect.DeepEqual(got, []string{IPv4}) {
+		t.Errorf("getNodeIpFamily() => %v, want %v", got, []string{IPv4})
+	}
+}
